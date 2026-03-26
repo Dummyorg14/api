@@ -190,6 +190,7 @@ services:
       retries:  3
     volumes:
       - redis-cache-data:/data
+    restart: unless-stopped
     networks:
       - api-center-network
 
@@ -214,6 +215,7 @@ services:
       interval: 10s
       timeout:  5s
       retries:  3
+    restart: unless-stopped
     networks:
       - api-center-network
 
@@ -254,6 +256,9 @@ services:
       timeout:  20s
       retries:  10
       start_period: 60s
+    volumes:
+      - kafka-data:/tmp/kraft-combined-logs
+    restart: unless-stopped
     networks:
       - api-center-network
 
@@ -281,6 +286,7 @@ services:
       timeout:  5s
       retries:  3
       start_period: 5s
+    restart: unless-stopped
     networks:
       - api-center-network
 
@@ -370,6 +376,7 @@ networks:
     #   :16686 Jaeger
 
 volumes:
+  kafka-data:         # Kafka KRaft log storage — persists topics/messages across restarts
   redis-cache-data:   # Service registry persists across container restarts
   prometheus-data:
   grafana-data:

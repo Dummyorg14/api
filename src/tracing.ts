@@ -12,7 +12,7 @@
 
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
-import { JaegerExporter } from '@opentelemetry/exporter-jaeger';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api';
 
@@ -29,18 +29,19 @@ let sdk: NodeSDK | null = null;
  * without requiring DI (tracing must init before the NestJS container).
  */
 export function initTracing(opts?: { jaegerEndpoint?: string; serviceName?: string }): void {
-  const jaegerEndpoint =
-    opts?.jaegerEndpoint || process.env.JAEGER_ENDPOINT || 'http://localhost:14268/api/traces';
+  // OTLP HTTP endpoint — Jaeger exposes this at port 4318 with COLLECTOR_OTLP_ENABLED=true
+  const otlpEndpoint =
+    opts?.jaegerEndpoint || process.env.JAEGER_ENDPOINT || 'http://localhost:4318/v1/traces';
   const serviceName =
     opts?.serviceName || process.env.OTEL_SERVICE_NAME || 'api-center';
 
-  const jaegerExporter = new JaegerExporter({
-    endpoint: jaegerEndpoint,
+  const otlpExporter = new OTLPTraceExporter({
+    url: otlpEndpoint,
   });
 
   sdk = new NodeSDK({
     serviceName,
-    spanProcessors: [new BatchSpanProcessor(jaegerExporter)],
+    spanProcessors: [new BatchSpanProcessor(otlpExporter)],
     instrumentations: [
       getNodeAutoInstrumentations({
         // Disable fs instrumentation to reduce noise
@@ -51,7 +52,7 @@ export function initTracing(opts?: { jaegerEndpoint?: string; serviceName?: stri
 
   sdk.start();
   console.log(
-    `[Tracing] OpenTelemetry initialized — exporting to Jaeger at ${jaegerEndpoint}`,
+    `[Tracing] OpenTelemetry initialized — exporting via OTLP to ${otlpEndpoint}`,
   );
 
   // Graceful shutdown

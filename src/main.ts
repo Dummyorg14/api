@@ -48,6 +48,7 @@ initTracing();
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
+import express from 'express';
 import { AppModule } from './app.module';
 import { LoggerService } from './shared/logger.service';
 import { ConfigService } from './config/config.service';
@@ -58,6 +59,13 @@ import { MetricsInterceptor } from './metrics/metrics.interceptor';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
+
+  // ── Body parser limits ────────────────────────────────────────────────────
+  // Applied before any guards or interceptors to reject oversized payloads at
+  // the Express layer — before NestJS processing begins.  Prevents memory
+  // exhaustion from abnormally large request bodies.
+  app.use(express.json({ limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
   const logger = app.get(LoggerService);
   const config = app.get(ConfigService);

@@ -32,17 +32,27 @@ export class CorrelationIdInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest<Request>();
     const response = context.switchToHttp().getResponse<Response>();
 
-    // Use existing header or generate a new UUID
-    const id = (request.headers['x-correlation-id'] as string) || crypto.randomUUID();
+    // Prefer the caller-supplied header; otherwise use the OTel traceId so that
+    // X-Correlation-ID and Jaeger traces share the same identifier.
+    const incomingId = request.headers['x-correlation-id'] as string | undefined;
+    const activeSpan = trace.getActiveSpan();
+    const otelTraceId = activeSpan?.spanContext().traceId;
+    const id = incomingId || otelTraceId || crypto.randomUUID();
 
     // Attach to request for downstream use
     (request as AuthenticatedRequest).correlationId = id;
 
-    // Set on response so the caller can correlate
+    // Set on response so the caller can correlate against both logs and Jaeger
     response.setHeader('X-Correlation-ID', id);
 
-    // Attach correlation ID to the active OpenTelemetry span
-    const activeSpan = trace.getActiveSpan();
+    // Expose the OTel trace ID as X-Trace-ID so callers can jump directly to
+    // the Jaeger/Tempo trace without needing to search by correlation ID.
+    const spanContext = activeSpan?.spanContext();
+    if (spanContext?.traceId) {
+      response.setHeader('X-Trace-ID', spanContext.traceId);
+    }
+
+    // Attach to the active span so the correlation ID is searchable in Jaeger
     if (activeSpan) {
       activeSpan.setAttribute('correlation.id', id);
       activeSpan.setAttribute('http.route', request.path);

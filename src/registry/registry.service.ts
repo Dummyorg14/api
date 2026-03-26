@@ -244,7 +244,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
    * Mark a service as deprecated. It remains routable but consumers receive
    * sunset warnings in proxy response headers.
    */
-  deprecate(serviceId: string, sunsetDate?: string, replacementService?: string): ServiceRegistryEntry {
+  async deprecate(serviceId: string, sunsetDate?: string, replacementService?: string): Promise<ServiceRegistryEntry> {
     const entry = this.services[serviceId];
     if (!entry) {
       throw new NotFoundError(`Service '${serviceId}' is not registered`);
@@ -258,12 +258,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
     if (sunsetDate) entry.sunsetDate = sunsetDate;
     if (replacementService) entry.replacementService = replacementService;
 
-    this.persistToRedis(serviceId, entry).catch((err) => {
-      this.logger.warn(
-        `Redis persist failed for deprecated service '${serviceId}': ${(err as Error).message}`,
-        'RegistryService',
-      );
-    });
+    await this.persistToRedisStrict(serviceId, entry);
 
     this.kafka
       .publish(TOPICS.SERVICE_DEPRECATED, {
@@ -291,7 +286,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
    * Retire a service — it will no longer be routable.
    * Consumers calling this service will receive 410 Gone.
    */
-  retire(serviceId: string): ServiceRegistryEntry {
+  async retire(serviceId: string): Promise<ServiceRegistryEntry> {
     const entry = this.services[serviceId];
     if (!entry) {
       throw new NotFoundError(`Service '${serviceId}' is not registered`);
@@ -300,12 +295,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
     entry.status = 'retired';
     entry.updatedAt = new Date().toISOString();
 
-    this.persistToRedis(serviceId, entry).catch((err) => {
-      this.logger.warn(
-        `Redis persist failed for retired service '${serviceId}': ${(err as Error).message}`,
-        'RegistryService',
-      );
-    });
+    await this.persistToRedisStrict(serviceId, entry);
     this.syncMetricsGauge();
 
     this.kafka
@@ -328,7 +318,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
   /**
    * Transition a proposed service to active.
    */
-  activate(serviceId: string): ServiceRegistryEntry {
+  async activate(serviceId: string): Promise<ServiceRegistryEntry> {
     const entry = this.services[serviceId];
     if (!entry) {
       throw new NotFoundError(`Service '${serviceId}' is not registered`);
@@ -344,12 +334,7 @@ export class RegistryService implements OnModuleInit, OnModuleDestroy {
     entry.sunsetDate = undefined;
     entry.replacementService = undefined;
 
-    this.persistToRedis(serviceId, entry).catch((err) => {
-      this.logger.warn(
-        `Redis persist failed for activated service '${serviceId}': ${(err as Error).message}`,
-        'RegistryService',
-      );
-    });
+    await this.persistToRedisStrict(serviceId, entry);
     this.syncMetricsGauge();
 
     this.logger.info(`Service '${serviceId}' activated`, {});

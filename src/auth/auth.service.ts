@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { AUTH_PROVIDER, AuthProvider, IssuedToken, JwtClaims } from './auth-provider.interface';
 import { TokenStoreService, RefreshTokenRecord } from './token-store.service';
 import { LoggerService } from '../shared/logger.service';
+import { ConfigService } from '../config/config.service';
 import { ForbiddenError, UnauthorizedError } from '../shared/errors';
 import { AuthenticatedRequest } from '../types';
 
@@ -20,6 +21,7 @@ export class AuthService {
     @Inject(AUTH_PROVIDER) private readonly provider: AuthProvider,
     private readonly tokenStore: TokenStoreService,
     private readonly logger: LoggerService,
+    private readonly config: ConfigService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -189,7 +191,7 @@ export class AuthService {
       sub,
       tribeId: sub,
       issuedAt: now,
-      expiresAt: now + issued.expiresIn * 24, // refresh lives longer than access
+      expiresAt: now + this.config.redis.tokenTtlSeconds,
       scopes,
       permissions,
     };

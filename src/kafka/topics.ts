@@ -34,6 +34,10 @@ export const TOPICS = {
   /** Emitted on token revocation (single or session-wide) */
   TOKEN_REVOKED: 'api-center.auth.token-revoked',
 
+  // ---- Dead Letter Queue ----
+  /** Failed publish events — routed here when primary topic publish fails */
+  DLQ: 'api-center.dlq',
+
   // ---- Reserved (defined but not yet wired) ----
   /** @reserved Cross-tribe pub/sub events (planned) */
   TRIBE_EVENT: 'api-center.tribe.event',

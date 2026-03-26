@@ -15,3 +15,12 @@ export const AuditLogEventSchema = z.object({
   targetServiceId: z.string().optional(),
 });
 export type AuditLogEvent = z.infer<typeof AuditLogEventSchema>;
+
+export const DlqEventSchema = z.object({
+  originalTopic: z.string(),
+  payload: z.record(z.unknown()),
+  error: z.string(),
+  correlationId: z.string().optional(),
+  timestamp: z.string(),
+});
+export type DlqEvent = z.infer<typeof DlqEventSchema>;

@@ -6,32 +6,50 @@ APICenter is the **single, centralized API gateway** for the platform. Every API
 
 ## Table of Contents
 
-1. [Architecture Overview](#architecture-overview)
-2. [Quick Start — dev-jwt (zero config)](#quick-start--dev-jwt--zero-config)
-3. [Auth Providers](#auth-providers)
+1. [What's New](#whats-new)
+2. [Architecture Overview](#architecture-overview)
+3. [Quick Start — dev-jwt (zero config)](#quick-start--dev-jwt--zero-config)
+4. [Auth Providers](#auth-providers)
    - [dev-jwt — Local Dev & CI](#1-dev-jwt--local-dev--ci-default)
    - [Keycloak — Enterprise OIDC](#2-keycloak--enterprise-oidc)
    - [Google OAuth2 / OIDC (gauth)](#3-google-oauth2--oidc-gauth)
-4. [Service Registration](#service-registration)
-5. [SDK Usage](#sdk-usage)
-6. [External APIs](#external-apis)
-7. [Infrastructure Ports](#infrastructure-ports)
-8. [Horizontal Scaling](#horizontal-scaling)
-9. [Testing All Functionality](#testing-all-functionality)
-   - [Health & Readiness](#health--readiness)
-   - [dev-jwt Auth Flow](#dev-jwt-auth-flow)
-   - [Keycloak Auth Flow](#keycloak-auth-flow)
-   - [Google Auth Flow — User (Browser)](#google-auth-flow--user-browser)
-   - [Google Auth Flow — M2M (Service Account)](#google-auth-flow--m2m-service-account)
-   - [Service Registry](#service-registry-1)
-   - [Tribe-to-Tribe Calls](#tribe-to-tribe-calls)
-   - [Shared Services](#shared-services)
-   - [External API Proxy](#external-api-proxy)
-   - [Rate Limiting](#rate-limiting)
-   - [Circuit Breaker](#circuit-breaker)
-   - [Observability Stack](#observability-stack)
-10. [Environment Variables Reference](#environment-variables-reference)
-11. [Production Hardening Checklist](#production-hardening-checklist)
+5. [Service Registration](#service-registration)
+6. [SDK Usage](#sdk-usage)
+7. [External APIs](#external-apis)
+8. [Infrastructure Ports](#infrastructure-ports)
+9. [Horizontal Scaling](#horizontal-scaling)
+10. [Testing All Functionality](#testing-all-functionality)
+    - [Health & Readiness](#health--readiness)
+    - [dev-jwt Auth Flow](#dev-jwt-auth-flow)
+    - [Keycloak Auth Flow](#keycloak-auth-flow)
+    - [Google Auth Flow — User (Browser)](#google-auth-flow--user-browser)
+    - [Google Auth Flow — M2M (Service Account)](#google-auth-flow--m2m-service-account)
+    - [Service Registry](#service-registry-1)
+    - [Tribe-to-Tribe Calls](#tribe-to-tribe-calls)
+    - [Shared Services](#shared-services)
+    - [External API Proxy](#external-api-proxy)
+    - [Rate Limiting](#rate-limiting)
+    - [Circuit Breaker](#circuit-breaker)
+    - [Observability Stack](#observability-stack)
+11. [Environment Variables Reference](#environment-variables-reference)
+12. [Production Hardening Checklist](#production-hardening-checklist)
+
+---
+
+## What's New
+
+| Date | Change |
+|------|--------|
+| 2026-03-26 | `AllExceptionsFilter` now publishes unhandled 500s to `api-center.dlq` — gateway faults reach the event stream, not just Winston logs |
+| 2026-03-26 | `X-Trace-ID` response header added — every response now carries the Jaeger trace ID for direct trace lookup |
+| 2026-03-26 | Rate limiter keys on verified JWT `tribeId` (not `X-Tribe-Id` header) — quota spoofing across tribes is no longer possible |
+| 2026-03-26 | Request body size capped at **5 MB** at the Express layer — oversized payloads rejected before NestJS processing |
+| 2026-03-26 | `GoneError` now correctly returns **410** (was returning 404) — retired services return the right HTTP status |
+| 2026-03-26 | `kafka-data` named volume added + `restart: unless-stopped` on Kafka, both Redis instances, and Vault — broker data survives `docker-compose down` |
+| 2026-03-25 | Replaced deprecated `@opentelemetry/exporter-jaeger` with `@opentelemetry/exporter-trace-otlp-http` — traces now sent via OTLP HTTP to port **4318** |
+| 2026-03-25 | Added Dead Letter Queue (`api-center.dlq`) — failed audit-log publishes are captured for post-mortem |
+| 2026-03-25 | `X-Correlation-ID` falls back to OTel `traceId` when no header supplied — correlation ID and Jaeger trace always share the same ID |
+| 2026-03-25 | Registry lifecycle methods (`deprecate`, `retire`, `activate`) use strict Redis writes — state drift on failures is eliminated |
 
 ---
 
@@ -321,17 +339,40 @@ import {
 
 ## External APIs
 
-External API credentials live **only** in APICenter — tribe services never hold them.
+External API credentials live **only** in APICenter. Tribes never hold API keys — they call through the SDK and the gateway injects credentials.
+
+### APIs available today
+
+| API name | Route | Source file | Key env var |
+|----------|-------|-------------|-------------|
+| `geolocation` | `/api/v1/external/geolocation/*` | `src/external/apis/geolocation.ts` | `GEOLOCATION_API_KEY` |
+| `geofencing` | `/api/v1/external/geofencing/*` | `src/external/apis/geofencing.ts` | `GEOFENCING_API_KEY` |
 
 ```bash
-# ipgeolocation.io — free tier: https://ipgeolocation.io/signup.html
+# ipgeolocation.io — free tier signup at https://ipgeolocation.io/signup.html
 GEOLOCATION_API_KEY=<your-key>
 
 # Replace with your actual geofencing provider
 GEOFENCING_API_KEY=<your-key>
 ```
 
-To add a new external API, create a handler in `src/external/apis/` following the pattern in `geolocation.ts`.
+### SDK usage — calling an external API
+
+```typescript
+// Tribe never sees the API key — gateway injects it
+const geo = await client.callExternal('geolocation', '/lookup?ip=8.8.8.8');
+const fence = await client.callExternal('geofencing', '/check', {
+  method: 'POST',
+  data: { lat: 14.5995, lng: 120.9842, fenceId: 'metro-manila' },
+});
+```
+
+### Adding a new external API
+
+1. Create `src/external/apis/<name>.ts` — follow the `geolocation.ts` pattern (export a `createXxxApi(config)` function)
+2. Register it in `src/external/apis/index.ts` inside `buildExternalApis()`
+3. Add the API key env var to `.env.example` and `ConfigService`
+4. The route `/api/v1/external/<name>/*` is automatically active — no controller changes needed
 
 ---
 
@@ -660,9 +701,11 @@ curl -s -X POST "http://localhost:3000/api/v1/tribes/payment-service/payments" \
   -H "Content-Type: application/json" \
   -d '{"amount": 100, "currency": "USD"}' | jq .
 
-# Verify the X-Correlation-ID header is injected
+# Verify the X-Correlation-ID and X-Trace-ID headers are injected
 curl -sv "http://localhost:3000/api/v1/tribes/user-service/health" \
-  -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1 | grep -i "x-correlation"
+  -H "Authorization: Bearer $ACCESS_TOKEN" 2>&1 | grep -i "x-correlation\|x-trace"
+# X-Correlation-ID: <uuid-or-otel-trace-id>
+# X-Trace-ID: <otel-trace-id>  ← use this to jump directly to the Jaeger trace
 
 # Supply your own correlation ID (traces the full request chain)
 curl -s "http://localhost:3000/api/v1/tribes/user-service/users" \
@@ -715,6 +758,8 @@ curl -s http://localhost:3000/api/v1/external/admin/apis \
 ### Rate Limiting
 
 Default: **100 requests per 60 seconds** per service. Both limits are configurable.
+
+> **Security note:** The rate limiter keys on the verified JWT `tribeId` claim — not the `X-Tribe-Id` request header. A caller cannot exhaust another tribe's quota by spoofing the header. Pre-auth endpoints (e.g. `/auth/token`) fall back to the header since no JWT is present yet.
 
 ```bash
 # Hammer the health endpoint to trigger rate limiting
@@ -804,6 +849,13 @@ open http://localhost:3001   # admin / admin
 
 #### Distributed tracing (Jaeger)
 
+Every response now includes two headers for trace correlation:
+
+| Header | Value | How to use |
+|--------|-------|-----------|
+| `X-Correlation-ID` | Shared across the full request chain | Search in Winston logs |
+| `X-Trace-ID` | OTel trace ID | Paste into Jaeger search → jump directly to the trace |
+
 ```bash
 # Make some varied requests first
 for path in health/live health/ready registry/services; do
@@ -813,8 +865,10 @@ done
 
 open http://localhost:16686
 # Service → api-center → Find Traces
-# Click any trace to see the full request waterfall
+# Or paste the X-Trace-ID value from any response into the Trace ID search box
 ```
+
+> **Traces now use OTLP HTTP** (port 4318) — set `JAEGER_ENDPOINT=http://localhost:4318/v1/traces` in `.env`.
 
 #### Kafka audit trail
 
@@ -829,6 +883,7 @@ open http://localhost:8080
 # api-center.auth.token-revoked   — token revoked
 # api-center.registry.registered  — service registered
 # api-center.gateway.circuit-open — circuit breaker opened
+# api-center.dlq                  — failed publishes + unhandled 500 errors (post-mortem)
 ```
 
 #### Vault secrets browser
@@ -853,6 +908,18 @@ docker exec vault vault kv get secret/api-center/dev
 | `NODE_ENV` | `development` | `development` or `production` |
 | `ALLOWED_ORIGINS` | `*` | CORS origins — comma-separated or `*` |
 | `PLATFORM_ADMIN_SECRET` | `change-me-in-production` | Required for admin endpoints |
+| `BODY_SIZE_LIMIT` | `5mb` | Max request body size — enforced at the Express layer before NestJS |
+
+**CORS exposed response headers** (available to browser clients):
+
+| Header | Purpose |
+|--------|---------|
+| `X-Correlation-ID` | Trace requests across services and logs |
+| `X-Trace-ID` | OTel trace ID — paste into Jaeger to jump directly to the trace |
+| `Deprecation` | RFC 8594 — signals a service is deprecated |
+| `Sunset` | RFC 8594 — deadline for migration off a deprecated service |
+| `Link` | Points to the replacement service URL |
+| `Retry-After` | Rate-limit backoff duration |
 
 ### Auth provider selection
 
@@ -905,7 +972,7 @@ docker exec vault vault kv get secret/api-center/dev
 | `VAULT_TOKEN` | — | Root/dev token (dev only) |
 | `VAULT_ROLE_ID` / `VAULT_SECRET_ID` | — | AppRole credentials (production) |
 | `VAULT_DEV_MODE` | `true` | Set `false` in production |
-| `JAEGER_ENDPOINT` | `http://localhost:14268/api/traces` | Jaeger HTTP collector |
+| `JAEGER_ENDPOINT` | `http://localhost:4318/v1/traces` | Jaeger OTLP HTTP endpoint (port 4318) — replaces deprecated Jaeger Thrift collector |
 | `RATE_LIMIT_WINDOW_MS` | `60000` | Window in milliseconds |
 | `RATE_LIMIT_MAX` | `100` | Max requests per window per service |
 
@@ -932,20 +999,31 @@ GEOFENCING_API_KEY=<your-key>
 
 ## Production Hardening Checklist
 
+**Application**
 - [ ] `NODE_ENV=production`
 - [ ] `AUTH_PROVIDER` set to `keycloak` or `google` — **never** `dev-jwt`
 - [ ] `PLATFORM_ADMIN_SECRET` — generate with `openssl rand -hex 32`
 - [ ] `ALLOWED_ORIGINS` — explicit whitelist, **not** `*`
+- [ ] `ENVOY_TRUST_HEADERS=false` unless behind a verified Envoy sidecar
+- [ ] Body size limit (`5mb` default) — tune `BODY_SIZE_LIMIT` for your largest expected payload
+
+**Observability**
+- [ ] `JAEGER_ENDPOINT` points to your production OTLP collector (`http://<host>:4318/v1/traces`)
+- [ ] Confirm `api-center.dlq` topic is being consumed and alerting on non-zero lag — it captures all unhandled 500s and failed Kafka publishes
+- [ ] Grafana dashboards provisioned and data source connected to production Prometheus
+
+**Infrastructure**
 - [ ] **Vault**: `VAULT_DEV_MODE=false`, AppRole credentials (`VAULT_ROLE_ID` + `VAULT_SECRET_ID`)
 - [ ] **Redis**: sentinel or cluster URLs with TLS (`rediss://`)
-- [ ] **Kafka**: internal broker addresses, SASL/TLS enabled
+- [ ] **Kafka**: internal broker addresses, SASL/TLS enabled — Kafka data volume (`kafka-data`) backed by persistent storage
+- [ ] TLS terminated at NGINX or upstream ingress — **never** expose port 3000 directly
+- [ ] Restrict Vault UI, Kafka UI, and Prometheus to internal networks only
+- [ ] Change Grafana default password (`GF_SECURITY_ADMIN_PASSWORD`)
+
+**Auth**
 - [ ] **Keycloak**: set `KEYCLOAK_ISSUER` and `KEYCLOAK_AUDIENCE`
 - [ ] **Google**: set `GOOGLE_ALLOWED_DOMAINS` to your Workspace domain(s)
-- [ ] TLS terminated at NGINX or upstream ingress — **never** expose port 3000 directly
 - [ ] Rotate `TRIBE_SECRET_*` secrets regularly
-- [ ] Change Grafana default password (`GF_SECURITY_ADMIN_PASSWORD`)
-- [ ] Restrict Vault UI, Kafka UI, and Prometheus to internal networks only
-- [ ] `ENVOY_TRUST_HEADERS=false` unless behind a verified Envoy sidecar
 
 ---
 

@@ -50,22 +50,39 @@ export class AuditLogInterceptor implements NestInterceptor {
     const tribesIdx = pathParts.indexOf('tribes');
     const targetServiceId = tribesIdx >= 0 ? pathParts[tribesIdx + 1] : undefined;
 
+    const payload = {
+      tribeId: authReq.tribeId || 'anonymous',
+      method: request.method,
+      path: request.originalUrl,
+      statusCode: response.statusCode,
+      durationMs: Date.now() - start,
+      ip: request.ip || 'unknown',
+      correlationId: authReq.correlationId,
+      ...(targetServiceId && { targetServiceId }),
+    };
+
     this.kafka
-      .publish(TOPICS.AUDIT_LOG, {
-        tribeId: authReq.tribeId || 'anonymous',
-        method: request.method,
-        path: request.originalUrl,
-        statusCode: response.statusCode,
-        durationMs: Date.now() - start,
-        ip: request.ip || 'unknown',
-        correlationId: authReq.correlationId,
-        ...(targetServiceId && { targetServiceId }),
-      }, authReq.tribeId)
+      .publish(TOPICS.AUDIT_LOG, payload, authReq.tribeId)
       .catch((err) => {
-        this.logger.debug(
-          `Audit log publish failed (non-blocking): ${(err as Error).message}`,
+        this.logger.warn(
+          `Audit log publish failed — routing to DLQ: ${(err as Error).message}`,
           'AuditLogInterceptor',
         );
+        this.kafka
+          .publish(TOPICS.DLQ, {
+            originalTopic: TOPICS.AUDIT_LOG,
+            payload,
+            error: (err as Error).message,
+            correlationId: authReq.correlationId,
+            timestamp: new Date().toISOString(),
+          })
+          .catch((dlqErr) => {
+            this.logger.error(
+              `DLQ publish also failed — event lost: ${(dlqErr as Error).message}`,
+              undefined,
+              'AuditLogInterceptor',
+            );
+          });
       });
   }
 }

@@ -26,6 +26,8 @@ import { AppError } from '../errors';
 import { LoggerService } from '../logger.service';
 import { ConfigService } from '../../config/config.service';
 import { AuthenticatedRequest } from '../../types';
+import { KafkaService } from '../../kafka/kafka.service';
+import { TOPICS } from '../../kafka/topics';
 
 @Injectable()
 @Catch()
@@ -33,6 +35,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   constructor(
     private readonly logger: LoggerService,
     private readonly config: ConfigService,
+    private readonly kafka: KafkaService,
   ) {}
 
   catch(exception: unknown, host: ArgumentsHost) {
@@ -88,6 +91,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
       err?.stack,
       'ExceptionFilter',
     );
+
+    // Publish to DLQ so unexpected 500s are captured for post-mortem analysis.
+    // Use .catch() so a Kafka failure never masks the original error response.
+    this.kafka.publish(TOPICS.DLQ, {
+      originalTopic: 'exception-filter',
+      payload: { message: err?.message, stack: err?.stack },
+      error: String(exception),
+      correlationId: correlationId,
+      timestamp: new Date().toISOString(),
+    }).catch((kafkaErr: unknown) => {
+      this.logger.error(
+        `Failed to publish unexpected error to DLQ: ${(kafkaErr as Error)?.message}`,
+        (kafkaErr as Error)?.stack,
+        'ExceptionFilter',
+      );
+    });
 
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       success: false,

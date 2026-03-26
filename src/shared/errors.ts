@@ -79,3 +79,18 @@ export class ServiceUnavailableError extends AppError {
     super(message, HttpStatus.SERVICE_UNAVAILABLE, 'SERVICE_UNAVAILABLE');
   }
 }
+
+/**
+ * 410 — Resource existed but has been permanently removed.
+ *
+ * Extends HttpException directly (not AppError / NotFoundError) so that
+ * AllExceptionsFilter's call to exception.getStatus() returns 410, not 404.
+ * A subclass of NotFoundError would still return 404 via getStatus() because
+ * AppError passes the status code through super(), but any Object.defineProperty
+ * override on `status` is bypassed by HttpException's own getStatus() method.
+ */
+export class GoneError extends HttpException {
+  constructor(message = 'Gone') {
+    super(message, HttpStatus.GONE);
+  }
+}

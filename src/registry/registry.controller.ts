@@ -139,12 +139,12 @@ export class RegistryController {
    * Mark a service as deprecated. Consumers will receive Sunset headers.
    */
   @Patch('services/:serviceId/deprecate')
-  deprecate(
+  async deprecate(
     @Param('serviceId') serviceId: string,
     @Body() dto: DeprecateServiceDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    const entry = this.registry.deprecate(
+    const entry = await this.registry.deprecate(
       serviceId,
       dto.sunsetDate,
       dto.replacementService,
@@ -172,9 +172,9 @@ export class RegistryController {
    * Permanently retire a service — it will return 410 Gone to callers.
    */
   @Post('services/:serviceId/retire')
-  retire(@Param('serviceId') serviceId: string, @Req() req: AuthenticatedRequest) {
+  async retire(@Param('serviceId') serviceId: string, @Req() req: AuthenticatedRequest) {
     const consumers = this.registry.getConsumers(serviceId);
-    const entry = this.registry.retire(serviceId);
+    const entry = await this.registry.retire(serviceId);
 
     this.logger.warn(
       `Service '${serviceId}' retired via API — ${consumers.length} consumer(s) affected`,
@@ -196,8 +196,8 @@ export class RegistryController {
    * Re-activate a proposed or deprecated service.
    */
   @Patch('services/:serviceId/activate')
-  activate(@Param('serviceId') serviceId: string, @Req() req: AuthenticatedRequest) {
-    const entry = this.registry.activate(serviceId);
+  async activate(@Param('serviceId') serviceId: string, @Req() req: AuthenticatedRequest) {
+    const entry = await this.registry.activate(serviceId);
 
     this.logger.info(`Service '${serviceId}' activated via API`, {
       correlationId: req.correlationId,

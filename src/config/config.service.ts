@@ -104,7 +104,7 @@ export class ConfigService implements OnModuleInit {
   };
 
   readonly tracing = {
-    jaegerEndpoint: process.env.JAEGER_ENDPOINT || 'http://localhost:14268/api/traces',
+    jaegerEndpoint: process.env.JAEGER_ENDPOINT || 'http://localhost:4318/v1/traces',
     serviceName: process.env.OTEL_SERVICE_NAME || 'api-center',
   };
 
